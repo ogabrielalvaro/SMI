@@ -3,8 +3,51 @@
 -- Ordem de execução: arquivos sql/0*.sql em sequência
 --=================
 
---TABELA de EQUIPAMENTO
+--funç~oes de verificação de quantidade:
+--fn_impede mais de uma planta por linha
+CREATE OR REPLACE FUNCTION fn_impede_mais_um_planta_linha() RETURNS TRIGGER AS $$
+DECLARE quant INTEGER;
+BEGIN
+    SELECT COUNT(*) INTO quant FROM linha_producao WHERE nome = NEW.nome AND id_linha != NEW.id_linha
+    AND id_planta!= NEW.id_planta;
+    IF quant > 0 THEN RAISE EXCEPTION 'operacao invalida: linha de producao ja tem uma planta e nao pode ter mais de um';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+--trigger da funcao que impedele linha de ter mais de uma planta
+DROP TRIGGER IF EXISTS trg_impede_mais_um_planta_linha ON linha_producao;
+CREATE TRIGGER trg_impede_mais_um_planta_linha
+BEFORE INSERT OR UPDATE ON linha_producao
+FOR EACH ROW EXECUTE FUNCTION fn_impede_mais_um_planta_linha();
 
+--iimpedir mais de um tipo e ou mais de uma unidade de medida por sensor
+CREATE OR REPLACE FUNCTION fn_impede_mais_um_tipo_unidade_sensor() RETURNS TRIGGER AS $$
+DECLARE quant_tipo INTEGER;
+        quant_unidade INTEGER;
+BEGIN
+--por tipo de sensor
+    SELECT COUNT(*) INTO quant_tipo FROM sensor WHERE tag = NEW.tag AND id_tipo_sensor != NEW.id_tipo_sensor
+    AND id_sensor != NEW.id_sensor;
+    IF quant_tipo > 0 THEN RAISE EXCEPTION 'operacao invalida: sensor ja tem um tipo e nao pode ter mais de um';
+    END IF;
+    -- unidade de medida de sensor
+    SELECT COUNT(*) INTO quant_unidade FROM sensor WHERE tag = NEW.tag AND id_unidade != NEW.id_unidade
+    AND id_sensor != NEW.id_sensor;
+    IF quant_unidade > 0 THEN RAISE EXCEPTION 'operacao invalida: sensor ja tem uma unidade de medida e nao pode ter mais de um';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+--trigger da funcao
+DROP TRIGGER IF EXISTS trg_impede_mais_um_tipo_unidade_sensor ON sensor;
+CREATE TRIGGER trg_impede_mais_um_tipo_unidade_sensor
+BEFORE INSERT OR UPDATE ON sensor
+FOR EACH ROW EXECUTE FUNCTION fn_impede_mais_um_tipo_unidade_sensor();
+
+
+--TABELA de EQUIPAMENTO
 -- funcao que confere a data de instalacao contra o status
 -- data futura = maquina comprada que ainda vai ser instalada -> tem que estar em 'envio'
 -- data passada (ou hoje) = maquina ja instalada -> nao pode estar em 'envio'
