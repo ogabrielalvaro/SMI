@@ -26,11 +26,6 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
---trg da data do equipamento
-DROP TRIGGER IF EXISTS trg_check_data_equip on equipamento;
-CREATE TRIGGER trg_check_data_equip
-BEFORE INSERT OR UPDATE ON equipamento
-FOR EACH ROW EXECUTE FUNCTION fn_check_data_equip();
 
 
 -- funcao que confere a troca de status do equipamento (o lado do status)
@@ -50,11 +45,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
---trg do status do equipameento
-DROP TRIGGER IF EXISTS trg_check_status_equip on equipamento;
-CREATE TRIGGER trg_check_status_equip
-BEFORE UPDATE ON equipamento
-FOR EACH ROW EXECUTE FUNCTION fn_check_status_equip();
 
 ----------------------------------------------------------------------------------------------
 
@@ -94,11 +84,7 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
---trg chamar funcao de checagem de data de mantuençao
-DROP TRIGGER IF EXISTS trg_check_data_manut on manutencao;
-CREATE TRIGGER trg_check_data_manut
-BEFORE INSERT OR UPDATE ON manutencao
-FOR EACH ROW EXECUTE FUNCTION fn_check_data_manut();
+
 
 -- funcao que calcula a media de duracao dedia das manutencoes de um equipamento
 -- so conta as  com status concluida
@@ -202,10 +188,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- funcao que verifica o valor da leitura contra os limites do sensor
--- retorna a flag: 1 = fora dos limites (gera alerta), 0 = dentro
--- obs: no rascunho era raise exception, mas exception cancela o INSERT da leitura
--- e o alerta nunca ia ser gerado, entao virou raise notice + flag
-
+-- retorna a flag 1 = fora dos limites e 0 dentro
 CREATE OR REPLACE FUNCTION fn_verifica_leitura(l_id_sensor INTEGER, l_valor NUMERIC)
 RETURNS INTEGER
 AS $$
@@ -253,7 +236,7 @@ BEGIN
     END IF;
 --contas
     media_limites = (li + ls) / 2;
-    menor = (0.85 * media_limites);
+    menor = (0.85 * media_limites);----------|i------|---m---|--------|s------
     maior = (1.15 * media_limites);
 
     IF ((NEW.valor >= menor) AND (NEW.valor <= maior)) THEN
@@ -264,11 +247,6 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
---trg que checka os status de qualidade da leitura
-DROP TRIGGER IF EXISTS trg_check_qualidade_leitura ON leitura;
-CREATE TRIGGER trg_check_qualidade_leitura
-BEFORE INSERT ON leitura
-FOR EACH ROW EXECUTE FUNCTION fn_check_qualidade_leitura();
 
 
 
@@ -332,11 +310,6 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_gera_alerta ON leitura; --é na leitura porque é de onde vem osdados
-CREATE TRIGGER trg_gera_alerta
-AFTER INSERT ON leitura
-FOR EACH ROW EXECUTE FUNCTION fn_gera_alerta();
 
 
 --==========
