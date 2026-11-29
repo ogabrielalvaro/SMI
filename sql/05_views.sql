@@ -3,7 +3,7 @@
 ----------------------------------------
 --view 1: resumo de cada equipamento (quantos sensores, leituras e alertas
 --tem e quando foi a ultima manutencao concluida). serve pra gerencia
-create or replace view_resumo_equipamento as 
+create or replace VIEW view_resumo_equipamento as 
 SELECT e.id_equipamento,
        e.tag,
        e.nome,

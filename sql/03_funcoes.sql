@@ -108,7 +108,6 @@ BEGIN
     RETURN media;
 END;
 $$ LANGUAGE plpgsql;
-
 --- PROCEDURE
 
 --REGISTRO DE MANUTENCAO
