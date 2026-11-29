@@ -3,49 +3,6 @@
 -- Ordem de execução: arquivos sql/0*.sql em sequência
 --=================
 
---funç~oes de verificação de quantidade:
---fn_impede mais de uma planta por linha
-CREATE OR REPLACE FUNCTION fn_impede_mais_um_planta_linha() RETURNS TRIGGER AS $$
-DECLARE quant INTEGER;
-BEGIN
-    SELECT COUNT(*) INTO quant FROM linha_producao WHERE nome = NEW.nome AND id_linha != NEW.id_linha
-    AND id_planta!= NEW.id_planta;
-    IF quant > 0 THEN RAISE EXCEPTION 'operacao invalida: linha de producao ja tem uma planta e nao pode ter mais de um';
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
---trigger da funcao que impedele linha de ter mais de uma planta
-DROP TRIGGER IF EXISTS trg_impede_mais_um_planta_linha ON linha_producao;
-CREATE TRIGGER trg_impede_mais_um_planta_linha
-BEFORE INSERT OR UPDATE ON linha_producao
-FOR EACH ROW EXECUTE FUNCTION fn_impede_mais_um_planta_linha();
-
---iimpedir mais de um tipo e ou mais de uma unidade de medida por sensor
-CREATE OR REPLACE FUNCTION fn_impede_mais_um_tipo_unidade_sensor() RETURNS TRIGGER AS $$
-DECLARE quant_tipo INTEGER;
-        quant_unidade INTEGER;
-BEGIN
---por tipo de sensor
-    SELECT COUNT(*) INTO quant_tipo FROM sensor WHERE tag = NEW.tag AND id_tipo_sensor != NEW.id_tipo_sensor
-    AND id_sensor != NEW.id_sensor;
-    IF quant_tipo > 0 THEN RAISE EXCEPTION 'operacao invalida: sensor ja tem um tipo e nao pode ter mais de um';
-    END IF;
-    -- unidade de medida de sensor
-    SELECT COUNT(*) INTO quant_unidade FROM sensor WHERE tag = NEW.tag AND id_unidade != NEW.id_unidade
-    AND id_sensor != NEW.id_sensor;
-    IF quant_unidade > 0 THEN RAISE EXCEPTION 'operacao invalida: sensor ja tem uma unidade de medida e nao pode ter mais de um';
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
---trigger da funcao
-DROP TRIGGER IF EXISTS trg_impede_mais_um_tipo_unidade_sensor ON sensor;
-CREATE TRIGGER trg_impede_mais_um_tipo_unidade_sensor
-BEFORE INSERT OR UPDATE ON sensor
-FOR EACH ROW EXECUTE FUNCTION fn_impede_mais_um_tipo_unidade_sensor();
-
 
 --TABELA de EQUIPAMENTO
 
@@ -171,13 +128,13 @@ $$ LANGUAGE plpgsql;
 -- funcao que calcula a media das leituras de um sensor num periodo
 -- retorna a media. se nao teve leitura no periodo retorna NULL sensor é media so dele
 
-CREATE OR REPLACE FUNCTION fn_media_leitura_equip( p_id_sensor INTEGER, inicio_procura TIMESTAMP, fim_procura TIMESTAMP) 
+CREATE OR REPLACE FUNCTION fn_media_leitura_sensor( p_id_sensor INTEGER, inicio_procura TIMESTAMP, fim_procura TIMESTAMP) 
 RETURNS NUMERIC
 AS $$
 DECLARE
     media NUMERIC;
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM equipamento WHERE id_sensor = p_id_sensor) THEN
+    IF NOT EXISTS (SELECT 1 FROM sensor WHERE id_sensor = p_id_sensor) THEN
     RAISE EXCEPTION 'operacao invalida: sensor nao existe';
     END IF;
 
@@ -206,7 +163,7 @@ BEGIN
     SELECT limite_inferior, limite_superior INTO li, ls FROM sensor WHERE id_sensor = l_id_sensor;
 
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'operacao invalida: sensor % nao existe', l_id_sensor;
+        RAISE EXCEPTION 'operacao invalida: sensor nao existe';
     END IF;
 --avisos
     IF l_valor < li THEN
@@ -223,15 +180,12 @@ END;
 $$ LANGUAGE plpgsql;
 
 
-
 -- funcao que define a qualidade da leitura
 --   escolhemos uma faixa = de 0,85*media ate 1,15*media para trabalhar a definicao de qualidade
 --   media é a media dos limites = (limite_sup + limite_inf) / 2
 -- estavel é valor dentro da faixa de 15prct em volta da media dos limites, prox do centro
 -- fora da faixa é instavel, ja que estaria longe do centro
 -- least/greatest pra faixa nao inverter se a media for negativa.
-
-
 CREATE OR REPLACE FUNCTION fn_check_qualidade_leitura() RETURNS TRIGGER
 AS $$
 DECLARE
@@ -266,67 +220,8 @@ FOR EACH ROW EXECUTE FUNCTION fn_check_qualidade_leitura();
 
 
 
-
--- ####################################################################
--- # 4. ALERTA
--- # status: 'alerta' (flag 1) ou 'ok' (flag 0)
--- # severidade: critica, alta, media, baixa ou nula (dentro dos limites)
--- ####################################################################
-
--- funcao que converte a flag da fn_verifica_leitura no status do alerta
-CREATE OR REPLACE FUNCTION fn_check_status_alerta(flag_verifica_leitura INTEGER) RETURNS VARCHAR
-AS $$
-BEGIN
-    IF flag_verifica_leitura = 1 THEN RETURN 'alerta';
-    ELSE RETURN 'ok';
-    END IF;
-END;
-$$ LANGUAGE plpgsql;
-
-
-
--- funcao que gera o alerta depois de inserir a leitura
--- e AFTER INSERT pq o alerta tem FK pra leitura, a leitura precisa existir antes
--- toda leitura gera uma linha em alerta: 'alerta' se fora dos limites, 'ok' (severidade nula) se dentro.
--- se quiser so alerta de verdade, e so envolver o INSERT num IF v_flag = 1
-CREATE OR REPLACE FUNCTION fn_gera_alerta() RETURNS TRIGGER
-AS $$
-DECLARE
-    v_flag INTEGER;
-    v_status alerta.status%TYPE;
-    v_severidade alerta.severidade%TYPE;
-    v_descricao alerta.descricao%TYPE;
-    v_tag sensor.tag%TYPE;
-    v_inf sensor.limite_inferior%TYPE;
-    v_sup sensor.limite_superior%TYPE;
-BEGIN
-    v_flag := fn_verifica_leitura(NEW.id_sensor, NEW.valor);
-    v_status := fn_check_status_alerta(v_flag);
-    v_severidade := fn_check_severidade_alerta(NEW.id_sensor, NEW.valor);
-
-    SELECT tag, limite_inferior, limite_superior into v_tag, v_inf, v_sup
-    FROM sensor WHERE id_sensor = NEW.id_sensor;
-
-    IF v_flag = 1 THEN
-        v_descricao := format('sensor %s: valor %s fora dos limites [%s, %s]',
-                              v_tag, NEW.valor, v_inf, v_sup);
-    ELSE
-        v_descricao := format('sensor %s: valor %s dentro dos limites [%s, %s]',
-                              v_tag, NEW.valor, v_inf, v_sup);
-    END IF;
-
-    INSERT into alerta (data_hora, severidade, descricao, status, id_leitura)
-    values (NEW.data_hora, v_severidade, v_descricao, v_status, NEW.id_leitura);
-
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_gera_alerta on leitura;
-CREATE TRIGGER trg_gera_alerta
-AFTER INSERT ON leitura ----depois da leitura que tem que fazer, tem q ter leitura antes
-for each row execute function fn_gera_alerta();
-
+-------------------------------------------------------------------------------------------
+-- ALERTA
 
 -- funcao que calcula a severidade a partir de quanto o valor passou do limite
 --   acima:  critica >= 1,25*ls 
@@ -335,40 +230,61 @@ for each row execute function fn_gera_alerta();
  --  baixa > ls
 --   abaixo: critica <= 0,75*li | alta <= 0,90*li | media <= 0,97*li | baixa < li
 --   dentro dos limites: nula
--- obs: percentuais assumem limites positivos. com limite negativo ou zero
--- (ex: sensor de -10 a 0) a conta multiplicativa nao funciona direito.
 CREATE OR REPLACE FUNCTION fn_check_severidade_alerta(p_id_sensor INTEGER, p_valor NUMERIC)
 RETURNS VARCHAR
 AS $$
-
+DECLARE li limite_inferior%TYPE;
+ls limite_superior%TYPE;
 BEGIN
-    SELECT limite_inferior, limite_superior FROM sensor WHERE id_sensor = p_id_sensor;
+    SELECT limite_inferior, limite_superior INTO li, ls FROM sensor WHERE id_sensor = p_id_sensor;
 
     IF NOT FOUND THEN
-        raise exception 'operacao invalida: sensor % nao existe', p_id_sensor;
+    RAISE EXCEPTION 'operacao invalida: sensor % nao existe', p_id_sensor;
+    END IF;
+--checagem das possibilidades uma a uma
+    IF p_valor >= li AND p_valor <= ls THEN RETURN 'nula';
     END IF;
 
-    IF p_valor >= limite_inferior AND p_valor <= limite_superior THEN
-        RETURN 'nula';
-    END IF;
-
-    IF p_valor > limite_superior THEN
-        IF p_valor >= 1.25 * limite_superior THEN RETURN 'critica';
-        ELSIF p_valor >= 1.10 * limite_superior THEN RETURN 'alta';
-        ELSIF p_valor >= 1.03 * limite_superior THEN RETURN 'media';
+    IF p_valor > ls THEN
+        IF p_valor >= 1.25 *    ls THEN RETURN 'critica';
+        ELSIF p_valor >= 1.10 * ls THEN RETURN 'alta';
+        ELSIF p_valor >= 1.03 * ls THEN RETURN 'media';
         ELSE
             RETURN 'baixa';
-    
         END IF;
+
     ELSE
-        IF p_valor <= 0.75 * limite_inferior THEN RETURN 'critica';
-        ELSIF p_valor <= 0.90 * limite_inferior THEN RETURN 'alta';
-        ELSIF p_valor <= 0.97 * limite_inferior THEN RETURN 'media';
+        IF p_valor <= 0.75    * li THEN RETURN 'critica';
+        ELSIF p_valor <= 0.90 * li THEN RETURN 'alta';
+        ELSIF p_valor <= 0.97 * li THEN RETURN 'media';
         ELSE
             RETURN 'baixa';
         END IF;
     END IF;
 END;
 $$ LANGUAGE plpgsql;
+
+-- funcao que converte a flag da fn_verifica_leitura no status do alerta
+--gera o alerta depois de inserir a leitura
+--alerta fora dos limites, ok quando resolver o alerta é atualizado depois
+CREATE OR REPLACE FUNCTION fn_gera_alerta() RETURNS TRIGGER
+AS $$
+DECLARE flag_verifica_leitura INTEGER;
+
+BEGIN
+    flag_verifica_leitura = fn_verifica_leitura(NEW.id_sensor, NEW.valor);
+    IF flag_verifica_leitura = 1 THEN --return é o insert
+    INSERT INTO alerta (data_hora, severidade, descricao, status, id_leitura)
+     VALUES (NEW.data_hora, fn_check_severidade_alerta(NEW.id_sensor, NEW.valor), 'alerta gerado automaticamente', 'alerta', NEW.id_leitura);
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_gera_alerta ON leitura; --é na leitura porque é de onde vem osdados
+CREATE TRIGGER trg_gera_alerta
+AFTER INSERT ON leitura
+FOR EACH ROW EXECUTE FUNCTION fn_gera_alerta;
+
 
 --==========
