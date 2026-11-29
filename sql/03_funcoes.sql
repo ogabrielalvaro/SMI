@@ -81,7 +81,7 @@ BEGIN
         END IF;
     
     ELSIF NEW.status = 'em_andamento' THEN
-        IF (NEW.data_fim IS NOT NULL AND NEW.data_fim <= CURRENT_DATE) OR NOT (NEW.data_inicio < CURRENT_DATE ) THEN
+        IF (NEW.data_fim IS NOT NULL AND NEW.data_fim <= CURRENT_DATE) OR NOT (NEW.data_inicio <= CURRENT_DATE ) THEN
         RAISE EXCEPTION 'operacao invalida: manutencao em andamento nao comeca no futuro e deve ter fim depois';
         END IF;
     
@@ -185,7 +185,6 @@ $$ LANGUAGE plpgsql;
 --   media é a media dos limites = (limite_sup + limite_inf) / 2
 -- estavel é valor dentro da faixa de 15prct em volta da media dos limites, prox do centro
 -- fora da faixa é instavel, ja que estaria longe do centro
--- least/greatest pra faixa nao inverter se a media for negativa.
 CREATE OR REPLACE FUNCTION fn_check_qualidade_leitura() RETURNS TRIGGER
 AS $$
 DECLARE
