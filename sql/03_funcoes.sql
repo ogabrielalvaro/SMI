@@ -168,28 +168,25 @@ $$ LANGUAGE plpgsql;
 
 ----------------------------------------------------------------------------
 -- MDOULO DA TABELA DE LEITURA
--- funcao que calcula a media das leituras de um equipamento num periodo
--- retorna a media. se nao teve leitura no periodo retorna NULL
--- sem sensor faz a media de todos, mesmo que seja um pouco incondizente com as variaveis de unidade
--- com sensor é media so dele
+-- funcao que calcula a media das leituras de um sensor num periodo
+-- retorna a media. se nao teve leitura no periodo retorna NULL sensor é media so dele
 
-CREATE OR REPLACE FUNCTION fn_media_leitura_equip( p_id_equipamento INTEGER, inicio_procura TIMESTAMP, fim_procura TIMESTAMP, p_id_sensor INTEGER DEFAULT NULL) 
+CREATE OR REPLACE FUNCTION fn_media_leitura_equip( p_id_sensor INTEGER, inicio_procura TIMESTAMP, fim_procura TIMESTAMP) 
 RETURNS NUMERIC
 AS $$
 DECLARE
     media NUMERIC;
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM equipamento WHERE id_equipamento = p_id_equipamento) THEN
-    RAISE EXCEPTION 'operacao invalida: equipamento nao existe';
+    IF NOT EXISTS (SELECT 1 FROM equipamento WHERE id_sensor = p_id_sensor) THEN
+    RAISE EXCEPTION 'operacao invalida: sensor nao existe';
     END IF;
 
     IF inicio_procura >= fim_procura THEN
     RAISE EXCEPTION 'operacao invalida: inicio do periodo deve ser antes do fim';
     END IF;
 
-    SELECT AVG(valor) INTO media FROM leitura WHERE id_equipamento = p_id_equipamento
-    AND data_hora >= inicio_procura AND data_hora <fim_procura AND (p_id_sensor IS NULL OR id_sensor = p_id_sensor);
-
+    SELECT AVG(valor) INTO media FROM leitura WHERE id_sensor = p_id_sensor
+    AND data_hora >= inicio_procura AND data_hora <fim_procura;
     RETURN media;
 END;
 $$ LANGUAGE plpgsql;
