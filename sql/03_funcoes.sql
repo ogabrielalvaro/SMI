@@ -156,8 +156,8 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_verifica_leitura(l_id_sensor INTEGER, l_valor NUMERIC)
 RETURNS INTEGER
 AS $$
-DECLARE li limite_inferior%TYPE;
-    ls limite_superior%TYPE;
+DECLARE li sensor.limite_inferior%TYPE;
+    ls     sensor.limite_superior%TYPE;
 BEGIN
 
     SELECT limite_inferior, limite_superior INTO li, ls FROM sensor WHERE id_sensor = l_id_sensor;
@@ -192,8 +192,8 @@ DECLARE
     media_limites NUMERIC(5,2);
     menor NUMERIC(5,2); -- menor_desvio_limites
     maior NUMERIC(5,2); -- maior_desvio_limites
-    li limite_inferior%TYPE;
-    ls limite_superior%TYPE;
+    li sensor.limite_inferior%TYPE;
+    ls sensor.limite_superior%TYPE;
 BEGIN
     SELECT limite_inferior, limite_superior INTO li, ls FROM sensor WHERE id_sensor = NEW.id_sensor;
 
@@ -233,8 +233,8 @@ FOR EACH ROW EXECUTE FUNCTION fn_check_qualidade_leitura();
 CREATE OR REPLACE FUNCTION fn_check_severidade_alerta(p_id_sensor INTEGER, p_valor NUMERIC)
 RETURNS VARCHAR
 AS $$
-DECLARE li limite_inferior%TYPE;
-ls limite_superior%TYPE;
+DECLARE li sensor.limite_inferior%TYPE;
+ls         sensor.limite_superior%TYPE;
 BEGIN
     SELECT limite_inferior, limite_superior INTO li, ls FROM sensor WHERE id_sensor = p_id_sensor;
 
@@ -284,7 +284,7 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS trg_gera_alerta ON leitura; --é na leitura porque é de onde vem osdados
 CREATE TRIGGER trg_gera_alerta
 AFTER INSERT ON leitura
-FOR EACH ROW EXECUTE FUNCTION fn_gera_alerta;
+FOR EACH ROW EXECUTE FUNCTION fn_gera_alerta();
 
 
 --==========
