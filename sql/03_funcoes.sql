@@ -123,6 +123,59 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+--- PROCEDURE
+
+--REGISTRO DE MANUTENCAO
+CREATE OR REPLACE PROCEDURE sp_registrar_manutencao(p_data_inicio DATE, p_data_fim DATE, p_descricao TEXT, p_status VARCHAR,
+ p_id_equipamento INTEGER,p_id_tecnico INTEGER, p_id_tipo_manutencao INTEGER)
+ LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_status_equip equipamento.status%TYPE;
+BEGIN
+    --trata data
+    IF p_data_inicio IS NULL THEN
+    RAISE EXCEPTION 'Data de inicio invalida';
+    END IF;
+--descricao deve ter algo
+    IF p_descricao IS NULL OR p_descricao = '' THEN
+    RAISE EXCEPTION 'Descricao da manutencao nao pode ser vazia';
+    END IF;
+--status dentro do check
+    IF p_status IS NULL OR p_status NOT IN ('agendada', 'em_andamento', 'concluida', 'cancelada') THEN
+    RAISE EXCEPTION 'Status invalido';
+    END IF;
+--deve ter tecnico correspondente
+    IF NOT EXISTS (SELECT 1 FROM tecnico WHERE id_tecnico = p_id_tecnico) THEN
+    RAISE EXCEPTION 'Tecnicoine xistente';
+    END IF;
+--manutencao correspondete tambem
+    IF NOT EXISTS (SELECT 1 FROM tipo_manutencao WHERE id_tipo_manutencao = p_id_tipo_manutencao) THEN
+    RAISE EXCEPTION 'Tipo de manutencao inexistente';
+    END IF;
+
+    -- trava a linha do equipamento ate o fim da procedure
+    SELECT status INTO v_status_equip FROM equipamento WHERE id_equipamento = p_id_equipamento FOR UPDATE;
+--verifica o equipamento cuja manutencao trata
+    IF NOT FOUND THEN
+    RAISE EXCEPTION 'Equipamento inexistente';
+    END IF;
+
+    -- equipamento em envio ainda nao foi instalado entao nao faz sentido ter manutencao
+    IF v_status_equip = 'envio' THEN
+    RAISE EXCEPTION 'Equipamento ainda em envio, nao recebe manutencao';
+    END IF;
+
+    -- as datas por status quem confere e o trigger trg_check_data_manut do 03
+    INSERT INTO manutencao (data_inicio, data_fim, descricao, status, id_equipamento, id_tecnico, id_tipo_manutencao)
+    VALUES (p_data_inicio, p_data_fim, p_descricao, p_status, p_id_equipamento, p_id_tecnico, p_id_tipo_manutencao);
+
+    -- se manutencao que ja comeca em andamento quer dizer que o seu equipamento deveria estar cadastrado como manutencao
+    IF p_status = 'em_andamento' THEN 
+    UPDATE equipamento SET status = 'manutencao' WHERE id_equipamento = p_id_equipamento AND status = 'operando';
+    END IF;
+END $$;
+
 ----------------------------------------------------------------------------
 -- MDOULO DA TABELA DE LEITURA
 -- funcao que calcula a media das leituras de um sensor num periodo
