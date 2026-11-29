@@ -131,7 +131,7 @@ create table alerta (
     data_hora timestamp not null default now(),
     severidade varchar(10) not null,
     descricao text not null,
-    status varchar(15) not null default 'ok',
+    status varchar(15) not null default 'alerta',
     id_leitura bigint not null references leitura (id_leitura),
     constraint ck_alerta_severidade check (severidade in ('baixa', 'media', 'alta', 'critica', 'nula')),
     constraint ck_alerta_status check (status in ('alerta', 'ok'))
