@@ -48,6 +48,7 @@ FOR EACH ROW EXECUTE FUNCTION fn_impede_mais_um_tipo_unidade_sensor();
 
 
 --TABELA de EQUIPAMENTO
+
 -- funcao que confere a data de instalacao contra o status
 -- data futura = maquina comprada que ainda vai ser instalada -> tem que estar em 'envio'
 -- data passada (ou hoje) = maquina ja instalada -> nao pode estar em 'envio'
@@ -57,22 +58,22 @@ FOR EACH ROW EXECUTE FUNCTION fn_impede_mais_um_tipo_unidade_sensor();
 CREATE OR REPLACE FUNCTION fn_check_data_equip() RETURNS TRIGGER
 AS $$
 BEGIN
+    --FUTURO
     IF (NEW.data_instalacao > CURRENT_DATE) AND (NEW.status != 'envio') THEN
-        raise exception 'operacao invalida: instalacao futura exige status "envio"';
+    RAISE EXCEPTION 'operacao invalida: instalacao futura exige status "envio"';
     END IF;
-
+    --PASSADO
     IF (NEW.data_instalacao <= CURRENT_DATE) AND (NEW.status = 'envio') THEN
-        raise exception ' equipamento ja instalado nao pode ter status em envio';
+    RAISE EXCEPTION ' equipamento ja instalado nao pode ter status em envio';
     END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
-
 --trg da data do equipamento
 DROP TRIGGER IF EXISTS trg_check_data_equip on equipamento;
 CREATE TRIGGER trg_check_data_equip
-BEFORE INSERT OR UPDATE of data_instalacao, status on equipamento
-for each row execute function fn_check_data_equip();
+BEFORE INSERT OR UPDATE ON equipamento
+FOR EACH ROW EXECUTE FUNCTION fn_check_data_equip();
 
 
 -- funcao que confere a troca de status do equipamento (o lado do status)
@@ -82,11 +83,11 @@ AS $$
 BEGIN
     -- sstatus igual nao da erro
     IF old.status = NEW.status THEN
-        RETURN NEW;
+    RETURN NEW;
     END IF;
     -- quem ja foi instalado nao volta pra envio
     IF old.status != 'envio' AND NEW.status = 'envio' THEN
-        raise exception 'invalido: "envio" é somente para chegada';
+    RAISE EXCEPTION 'invalido: "envio" é somente para chegada';
     END IF;
     RETURN NEW;
 END;
@@ -95,115 +96,99 @@ $$ LANGUAGE plpgsql;
 --trg do status do equipameento
 DROP TRIGGER IF EXISTS trg_check_status_equip on equipamento;
 CREATE TRIGGER trg_check_status_equip
-BEFORE UPDATE OF status on equipamento
-for each row execute function fn_check_status_equip();
+BEFORE UPDATE ON equipamento
+FOR EACH ROW EXECUTE FUNCTION fn_check_status_equip();
 
+----------------------------------------------------------------------------------------------
 
 --tabela de MANUTENCAO
+
+-- CONCLUIDA    -> data_inicio < data_fim <= hoje e tem que ter fim
+-- em andamento -> data_inicio <= hoje < data_fim
+-- agendada     -> hoje < data_inicio < data_fim
+-- cancelada    -> sem restricao de data, so muda o status
+--todas as outras pode ter null na data final
+CREATE OR REPLACE FUNCTION fn_check_data_manut() RETURNS TRIGGER
+AS $$
+BEGIN
+        IF NEW.data_fim IS NOT NULL AND NEW.data_fim <= NEW.data_inicio THEN
+        RAISE EXCEPTION'operacao invalida: data de inicio deve ser antes do fim';
+        END IF;
+--cada status separado
+    IF NEW.status = 'cancelada' THEN
+    RETURN NEW;
+
+    ELSIF NEW.status = 'concluida' THEN
+        IF (NEW.data_fim IS NULL) OR NOT ((NEW.data_inicio < NEW.data_fim) AND (NEW.data_fim <= CURRENT_DATE)) THEN
+        RAISE EXCEPTION 'operacao invalida: manutencao realizada exige inicio e fim antes de hoje';
+        END IF;
+    
+    ELSIF NEW.status = 'em_andamento' THEN
+        IF (NEW.data_fim IS NOT NULL AND NEW.data_fim <= CURRENT_DATE) OR NOT (NEW.data_inicio < CURRENT_DATE ) THEN
+        RAISE EXCEPTION 'operacao invalida: manutencao em andamento nao comeca no futuro e deve ter fim depois';
+        END IF;
+    
+    ELSIF NEW.status = 'agendada' THEN
+        IF NOT (NEW.data_inicio > CURRENT_DATE) THEN
+        RAISE EXCEPTION 'operacao invalida: manutencao agendada deve ter começo depois de hoje';
+        END IF;
+    
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+--trg chamar funcao de checagem de data de mantuençao
+DROP TRIGGER IF EXISTS trg_check_data_manut on manutencao;
+CREATE TRIGGER trg_check_data_manut
+BEFORE INSERT OR UPDATE ON manutencao
+FOR EACH ROW EXECUTE FUNCTION fn_check_data_manut();
+
 -- funcao que calcula a media de duracao dedia das manutencoes de um equipamento
 -- so conta as  com status concluida
 CREATE OR REPLACE FUNCTION fn_media_manut_equip(p_id_equipamento INTEGER, inicio_procura DATE, fim_procura DATE)
-RETURNS INTEGER
+RETURNS NUMERIC
 AS $$
 DECLARE
     media NUMERIC;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM equipamento WHERE id_equipamento = p_id_equipamento) THEN
-        RAISE EXCEPTION 'operacao invalida: equipamento nao existe';
+    RAISE EXCEPTION 'operacao invalida: equipamento nao existe';
     END IF;
 
     IF inicio_procura >= fim_procura THEN
-        RAISE EXCEPTION 'operacao invalida: inicio do periodo deve ser antes do fim';
+    RAISE EXCEPTION 'operacao invalida: inicio do periodo deve ser antes do fim';
     END IF;
 
     SELECT AVG(data_fim - data_inicio) INTO media FROM manutencao WHERE id_equipamento = p_id_equipamento
-    AND status = 'concluida' AND data_inicio >= inicio_procura AND data_inicio < fim_procura;
-
-    IF media IS NULL THEN
-        RAISE NOTICE 'equipamento com zero manutencoes concluidas no periodo';
-        RETURN NULL;
-    END IF;
-
+    AND status = 'concluida' AND data_inicio >= inicio_procura AND data_fim<= fim_procura 
+    AND data_inicio < fim_procura;
     RETURN media;
 END;
 $$ LANGUAGE plpgsql;
--- realizada    -> data_inicio < data_fim <= hoje
--- em_andamento -> data_inicio <= hoje < data_fim
--- agendada     -> hoje < data_inicio < data_fim
--- cancelada    -> sem restricao de data, so muda o status
--- obs: data_fim NULL passa em em_andamento e agendada (ainda sem previsao de fim),
--- em realizada nao passa (precisa de data_fim)
 
-CREATE OR REPLACE FUNCTION fn_check_data_manut() RETURNS TRIGGER
-AS $$
-BEGIN
-        IF NEW.data_fim IS NOT NULL AND NEW.data_fim <= NEW.data_inicio THEN
-            RAISE EXCEPTION'operacao invalida: data de inicio deve ser antes do fim';
-        END IF;
-
---cada status separado
-    IF NEW.status = 'cancelada' THEN
-        RETURN NEW;
-
-    ELSIF NEW.status = 'concluida' THEN
-        IF (NEW.data_fim IS NULL) OR NOT ((NEW.data_inicio < NEW.data_fim) AND (NEW.data_fim <= CURRENT_DATE)) THEN
-            RAISE EXCEPTION 'operacao invalida: manutencao realizada exige inicio e fim antes de hoje';
-        END IF;
-    
-
-    ELSIF NEW.status = 'em_andamento' THEN
-        IF (NEW.data_fim IS NOT NULL AND NEW.data_fim <= CURRENT_DATE) OR NOT (NEW.data_inicio < CURRENT_DATE ) THEN
-            RAISE EXCEPTION 'operacao invalida: manutencao em andamento nao comeca no futuro e deve ter fim depois';
-        END IF;
-    
-
-    ELSIF NEW.status = 'agendada' THEN
-        IF NOT (NEW.data_inicio > CURRENT_DATE) THEN
-            RAISE EXCEPTION 'operacao invalida: manutencao agendada deve ter começo depois de hoje';
-        END IF;
-    
-
-    END IF;
-
-    RETURN NEW;
-
-END;
-$$ LANGUAGE plpgsql;
-
---trg chamar funcao de checagem de data de mantuençao
-DROP TRIGGER IF EXISTS trg_check_data_manut on manutencao;
-CREATE TRIGGER trg_check_data_manut
-BEFORE INSERT OR UPDATE on manutencao
-for each row execute function fn_check_data_manut();
-
-
-
+----------------------------------------------------------------------------
 -- MDOULO DA TABELA DE LEITURA
 -- funcao que calcula a media das leituras de um equipamento num periodo
 -- retorna a media. se nao teve leitura no periodo retorna NULL
 -- sem sensor faz a media de todos, mesmo que seja um pouco incondizente com as variaveis de unidade
 -- com sensor é media so dele
 
-CREATE OR REPLACE FUNCTION fn_media_leitura_equip( p_id_equipamento INTEGER, inicio_procura TIMESTAMP, fim_procura TIMESTAMP, p_id_sensor INTEGER DEFAULT NULL) RETURNS INTEGER
+CREATE OR REPLACE FUNCTION fn_media_leitura_equip( p_id_equipamento INTEGER, inicio_procura TIMESTAMP, fim_procura TIMESTAMP, p_id_sensor INTEGER DEFAULT NULL) 
+RETURNS NUMERIC
 AS $$
 DECLARE
     media NUMERIC;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM equipamento WHERE id_equipamento = p_id_equipamento) THEN
-        RAISE EXCEPTION 'operacao invalida: equipamento nao existe';
+    RAISE EXCEPTION 'operacao invalida: equipamento nao existe';
     END IF;
 
     IF inicio_procura >= fim_procura THEN
-        RAISE EXCEPTION 'operacao invalida: inicio do periodo deve ser antes do fim';
+    RAISE EXCEPTION 'operacao invalida: inicio do periodo deve ser antes do fim';
     END IF;
 
     SELECT AVG(valor) INTO media FROM leitura WHERE id_equipamento = p_id_equipamento
     AND data_hora >= inicio_procura AND data_hora <fim_procura AND (p_id_sensor IS NULL OR id_sensor = p_id_sensor);
-
-    IF media IS NULL THEN
-        RAISE NOTICE 'equipamento com zero leituras no periodo';
-        RETURN NULL;
-    END IF;
 
     RETURN media;
 END;
@@ -217,18 +202,22 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_verifica_leitura(l_id_sensor INTEGER, l_valor NUMERIC)
 RETURNS INTEGER
 AS $$
+DECLARE li limite_inferior%TYPE;
+    ls limite_superior%TYPE;
 BEGIN
-    SELECT limite_inferior, limite_superior FROM sensor WHERE id_sensor = l_id_sensor;
+
+    SELECT limite_inferior, limite_superior INTO li, ls FROM sensor WHERE id_sensor = l_id_sensor;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'operacao invalida: sensor % nao existe', l_id_sensor;
     END IF;
-
-    IF l_valor < limite_inferior THEN
-        RAISE NOTICE 'erro: valor abaixo do limite(% < %)', l_valor, limite_inferior;
+--avisos
+    IF l_valor < li THEN
+        RAISE NOTICE 'erro: valor abaixo do limite';
         RETURN 1;
-    ELSIF l_valor > limite_superior THEN
-        RAISE NOTICE 'erro: valor acima do limite (% > %)', l_valor, limite_superior;
+
+    ELSIF l_valor > ls THEN
+        RAISE NOTICE 'erro: valor acima do limite';
         RETURN 1;
     ELSE
         RETURN 0; -- tudo ok
@@ -252,14 +241,15 @@ DECLARE
     media_limites NUMERIC(5,2);
     menor NUMERIC(5,2); -- menor_desvio_limites
     maior NUMERIC(5,2); -- maior_desvio_limites
+    li limite_inferior%TYPE;
+    ls limite_superior%TYPE;
 BEGIN
-    SELECT limite_inferior, limite_superior FROM sensor WHERE id_sensor = NEW.id_sensor;
+    SELECT limite_inferior, limite_superior INTO li, ls FROM sensor WHERE id_sensor = NEW.id_sensor;
 
-    IF NOT FOUND THEN
-        raise exception 'operacao invalida: nao tem sensor';
+    IF NOT FOUND THEN RAISE EXCEPTION 'operacao invalida: nao tem sensor';
     END IF;
-
-    media_limites = (limite_superior + limite_inferior) / 2;
+--contas
+    media_limites = (li + ls) / 2;
     menor = (0.85 * media_limites);
     maior = (1.15 * media_limites);
 
@@ -271,12 +261,11 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
-
 --trg que checka os status de qualidade da leitura
-DROP TRIGGER IF EXISTS trg_check_qualidade_leitura on leitura;
+DROP TRIGGER IF EXISTS trg_check_qualidade_leitura ON leitura;
 CREATE TRIGGER trg_check_qualidade_leitura
-BEFORE INSERT on leitura
-for each row execute function fn_check_qualidade_leitura();
+BEFORE INSERT ON leitura
+FOR EACH ROW EXECUTE FUNCTION fn_check_qualidade_leitura();
 
 
 
