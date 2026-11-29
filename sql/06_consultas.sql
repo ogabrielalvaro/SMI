@@ -20,7 +20,7 @@ order by s.tag, dia;
 select e.tag, e.nome, e.status
 from equipamento e 
 left join leitura l on l.id_equipamento = e.id_equipamento 
-left join alerta a on a.id_leitura = e.id_leitura
+left join alerta a on a.id_leitura = l.id_leitura
 group by e.tag, e.nome, e.status
 having count(a.id_alerta) = 0
 order by e.tag;
@@ -47,7 +47,7 @@ FROM equipamento
         linha_producao.id_planta = planta.id_planta
     ORDER BY equipamento;
 --Consulta 5: sensores com equipamento, tipo, unidade e limites.
-SELECT sensores.tag AS sensor, equipamento.tag AS equipamento, tipo_sensor.nome AS tipo,
+SELECT sensor.tag AS sensor, equipamento.tag AS equipamento, tipo_sensor.nome AS tipo,
 unidade_medida.sigla AS unidade, sensor.limite_inferior AS li, sensor.limite_superior AS ls
 FROM sensor
     INNER JOIN equipamento ON
@@ -59,8 +59,7 @@ FROM sensor
 ORDER BY sensor, equipamento;
 
 --Consulta 6: quantos alertas tem de cada severidade e quantos ainda estão abertos.
-SELECT (SELECT
-COUNT (*) AS alerta_aberto WHERE status = 'alerta'), COUNT (*) AS total_linhas
+SELECT COUNT (*) AS total_linhas, COUNT(*) FILTER (WHERE status = 'alerta') AS alertas_abertos, severidade
 FROM alerta
 GROUP BY severidade ORDER BY total_linhas;
 
@@ -72,8 +71,14 @@ alerta.id_leitura = leitura.id_leitura
     INNER JOIN equipamento ON 
     leitura.id_equipamento =  equipamento.id_equipamento
 GROUP BY equipamento ORDER BY quant DESC;
+
 --Consulta 8: manutenções por técnico, com a duração média das concluídas.
-
-
+SELECT tecnico.nome AS tecnico, COUNT (*) AS quant, 
+AVG(data_fim - data_inicio) FILTER (WHERE status = 'concluida')
+FROM manutencao
+INNER JOIN tecnico ON
+tecnico.id_tecnico = manutencao.id_tecnico
+GROUP BY tecnico.id_tecnico
+ORDER BY quant DESC;
 --consulta de equipamento
 --planta, linha puxa, status 

@@ -58,7 +58,7 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_check_data_manut() RETURNS TRIGGER
 AS $$
 BEGIN
-        IF NEW.data_fim IS NOT NULL AND NEW.data_fim <= NEW.data_inicio THEN
+        IF NEW.data_fim IS NOT NULL AND NEW.data_fim < NEW.data_inicio THEN
         RAISE EXCEPTION'operacao invalida: data de inicio deve ser antes do fim';
         END IF;
 --cada status separado
@@ -66,7 +66,7 @@ BEGIN
     RETURN NEW;
 
     ELSIF NEW.status = 'concluida' THEN
-        IF (NEW.data_fim IS NULL) OR NOT ((NEW.data_inicio < NEW.data_fim) AND (NEW.data_fim <= CURRENT_DATE)) THEN
+        IF (NEW.data_fim IS NULL) OR NOT ((NEW.data_inicio <= NEW.data_fim) AND (NEW.data_fim <= CURRENT_DATE)) THEN
         RAISE EXCEPTION 'operacao invalida: manutencao realizada exige inicio e fim antes de hoje';
         END IF;
     
