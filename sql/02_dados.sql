@@ -1,7 +1,9 @@
 -- SMI - dados de exemplo (parte 1)
 --
--- rodar depois do 01_schema.sql:
+-- rodar depois do 01_schema.sql e ANTES do 03_funcoes.sql:
 --   psql -d industrial -v ON_ERROR_STOP=1 -f sql/02_dados.sql
+-- (se as triggers ja existissem, a de leitura criaria alerta em dobro e as de
+-- manutencao e equipamento conferiam as datas contra hoje)
 --
 -- as chaves (id) entram pela sequence, na ordem em que os inserts estao
 -- escritos. por isso os numeros usados nas chaves estrangeiras abaixo
@@ -58,7 +60,7 @@ insert into tecnico (nome, especialidade, contato) values
 insert into equipamento (tag, nome, fabricante, modelo, data_instalacao, status, id_linha) values
     ('MOT-101', 'Motor da esteira principal', 'WEG', 'W22 75cv', '2019-03-12', 'operando', 1),
     ('BOM-102', 'Bomba de recalque', 'KSB', 'Meganorm 50', '2020-07-01', 'operando', 1),
-    ('CMP-103', 'Compressor reserva', 'Schulz', 'SRP 3030', '2018-11-20', 'parado', 1),
+    ('CMP-103', 'Compressor reserva', 'Schulz', 'SRP 3030', '2018-11-20', 'manutencao', 1),
     ('CMP-201', 'Compressor de ar', 'Atlas Copco', 'GA 55', '2021-02-15', 'operando', 2),
     ('FRN-202', 'Forno de secagem', 'Eletrotherm', 'ET-900', '2017-05-30', 'operando', 2),
     ('MOT-301', 'Motor do moinho', 'WEG', 'W22 150cv', '2016-09-08', 'operando', 3),
@@ -90,13 +92,12 @@ insert into sensor (tag, descricao, limite_inferior, limite_superior, id_equipam
 -- o valor fica perto do meio da faixa do sensor, variando com a hora do dia
 -- (seno) mais um pouco de aleatorio, entao nenhuma leitura sai do limite aqui.
 -- excecoes:
---   TT-103: o compressor reserva esta parado, entao nao tem leitura
+--   TT-103: o compressor reserva esta em manutencao, entao nao tem leitura
 --   TT-401: o motor da embaladora entrou em manutencao dia 12, so tem ate dia 11
-insert into leitura (data_hora, valor, qualidade, id_sensor, id_equipamento)
+insert into leitura (data_hora, valor, id_sensor, id_equipamento)
 select t,
        round((s.limite_inferior + (s.limite_superior - s.limite_inferior) *
              (0.5 + 0.08 * sin(2 * pi() * extract(hour from t) / 24) + (random() - 0.5) * 0.1))::numeric, 3),
-       'boa',
        s.id_sensor,
        s.id_equipamento
 from sensor s
@@ -121,35 +122,51 @@ update leitura set valor = 5.2 where id_sensor = 8 and data_hora = '2026-11-13 1
 update leitura set valor = 6.8 where id_sensor = 14 and data_hora = '2026-11-14 08:00';
 update leitura set valor = 232 where id_sensor = 9 and data_hora = '2026-11-12 11:00';
 
--- algumas leituras com qualidade ruim (valor ok, mas o sinal nao e confiavel)
-update leitura set qualidade = 'incerta' where id_sensor = 11 and data_hora = '2026-11-10 09:00';
-update leitura set qualidade = 'ruim' where id_sensor = 10 and data_hora = '2026-11-13 02:00';
-update leitura set qualidade = 'incerta' where id_sensor = 16 and data_hora = '2026-11-12 12:00';
+-- qualidade da leitura (estavel / instavel), igual a fn_check_qualidade_leitura:
+-- media = (limite inferior + limite superior) / 2
+-- estavel = valor entre 0,85 e 1,15 da media (arredondado em 2 casas, como
+-- na funcao), perto do centro da faixa. fora disso = instavel
+-- least/greatest porque a media pode ser negativa (sensor de vacuo): ai o
+-- 0,85 * media fica maior que o 1,15 * media
+update leitura l
+set qualidade = case
+        when l.valor between least(round(0.85 * (s.limite_inferior + s.limite_superior) / 2, 2),
+                                   round(1.15 * (s.limite_inferior + s.limite_superior) / 2, 2))
+                         and greatest(round(0.85 * (s.limite_inferior + s.limite_superior) / 2, 2),
+                                      round(1.15 * (s.limite_inferior + s.limite_superior) / 2, 2))
+            then 'estavel'
+        else 'instavel' end
+from sensor s
+where s.id_sensor = l.id_sensor;
 
 -- alertas: um pra cada leitura fora do limite.
--- a severidade depende de quanto passou do limite, comparado com a largura da
--- faixa do sensor (limite superior - limite inferior):
---   mais de 25%: critica / mais de 10%: alta / mais de 3%: media / resto: baixa
--- o status depende da data: o mais velho ja foi resolvido, o do meio foi
--- reconhecido e o mais novo ainda esta aberto.
+-- a severidade e a mesma conta da fn_check_severidade_alerta:
+--   acima do limite superior (ls): critica >= 1,25*ls / alta >= 1,10*ls /
+--                                  media >= 1,03*ls / baixa o resto
+--   abaixo do limite inferior (li): critica <= 0,75*li / alta <= 0,90*li /
+--                                   media <= 0,97*li / baixa o resto
+-- o status depende da data: os mais velhos ja foram resolvidos ('ok') e os
+-- mais novos ainda estao em 'alerta'.
 insert into alerta (data_hora, severidade, descricao, status, id_leitura)
 select x.data_hora,
-       case when x.desvio > 0.25 then 'critica'
-            when x.desvio > 0.10 then 'alta'
-            when x.desvio > 0.03 then 'media'
-            else 'baixa' end,
+       case when x.valor > x.limite_superior then
+                case when x.valor >= 1.25 * x.limite_superior then 'critica'
+                     when x.valor >= 1.10 * x.limite_superior then 'alta'
+                     when x.valor >= 1.03 * x.limite_superior then 'media'
+                     else 'baixa' end
+            else
+                case when x.valor <= 0.75 * x.limite_inferior then 'critica'
+                     when x.valor <= 0.90 * x.limite_inferior then 'alta'
+                     when x.valor <= 0.97 * x.limite_inferior then 'media'
+                     else 'baixa' end
+       end,
        'Sensor ' || x.tag || ' fora do limite: ' || x.valor || ' ' || x.sigla ||
            ' (faixa de ' || x.limite_inferior || ' a ' || x.limite_superior || ')',
-       case when x.data_hora < timestamp '2026-11-12 00:00' then 'resolvido'
-            when x.data_hora < timestamp '2026-11-14 00:00' then 'reconhecido'
-            else 'aberto' end,
+       case when x.data_hora < timestamp '2026-11-14 00:00' then 'ok'
+            else 'alerta' end,
        x.id_leitura
 from (
-    select l.id_leitura, l.data_hora, l.valor, s.tag, s.limite_inferior, s.limite_superior, u.sigla,
-           case when l.valor > s.limite_superior
-                    then (l.valor - s.limite_superior) / (s.limite_superior - s.limite_inferior)
-                else (s.limite_inferior - l.valor) / (s.limite_superior - s.limite_inferior)
-           end as desvio
+    select l.id_leitura, l.data_hora, l.valor, s.tag, s.limite_inferior, s.limite_superior, u.sigla
     from leitura l
     join sensor s on s.id_sensor = l.id_sensor
     join unidade_medida u on u.id_unidade = s.id_unidade
@@ -158,6 +175,8 @@ from (
 order by x.data_hora;
 
 -- manutencoes: data inicio, data fim, descricao, status, equipamento, tecnico, tipo
+-- as agendadas usam current_date + dias, pra sempre estarem no futuro
+-- (a trigger de manutencao so aceita agendada com inicio depois de hoje)
 insert into manutencao (data_inicio, data_fim, descricao, status, id_equipamento, id_tecnico, id_tipo_manutencao) values
     ('2026-10-05', '2026-10-06', 'Lubrificacao dos mancais e reaperto das conexoes', 'concluida', 1, 1, 1),
     ('2026-10-18', '2026-10-19', 'Troca do selo mecanico por vazamento', 'concluida', 2, 1, 2),
@@ -166,8 +185,8 @@ insert into manutencao (data_inicio, data_fim, descricao, status, id_equipamento
     ('2026-11-08', null, 'Cancelada: a janela de producao bateu com um pedido urgente', 'cancelada', 9, 4, 1),
     ('2026-11-12', null, 'Troca dos rolamentos depois do aumento de temperatura', 'em_andamento', 8, 4, 2),
     ('2026-11-14', null, 'Compressor parado, esperando a valvula de admissao', 'em_andamento', 3, 2, 2),
-    ('2026-11-24', null, 'Calibracao dos termopares e revisao das resistencias', 'agendada', 5, 3, 1),
-    ('2026-11-30', null, 'Medicao de vibracao e balanceamento do ventilador', 'agendada', 7, 3, 3);
+    (current_date + 5, null, 'Calibracao dos termopares e revisao das resistencias', 'agendada', 5, 3, 1),
+    (current_date + 12, null, 'Medicao de vibracao e balanceamento do ventilador', 'agendada', 7, 3, 3);
 
 analyze;
 

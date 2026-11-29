@@ -17,30 +17,38 @@ if "%PSQL%"=="" goto sem_psql
 echo Usando: %PSQL%
 echo.
 set PGUSER=postgres
-set /p PGPASSWORD=Senha do usuario postgres:
+set /p PGPASSWORD=Senha do usuario postgres: 
 echo.
 
 rem cria o banco industrial so se ainda nao existir
 "%PSQL%" -d postgres -tAc "select 1 from pg_database where datname='industrial'" | find "1" >nul
 if errorlevel 1 "%PSQL%" -d postgres -c "create database industrial"
 
-echo.
-echo --- rodando sql\01_schema.sql ---
-"%PSQL%" -d industrial -v ON_ERROR_STOP=1 -q -f "sql\01_schema.sql"
-if errorlevel 1 goto erro
+rem roda todos os sql\0*.sql em ordem (01, 02, 03...)
+for %%F in (sql\0*.sql) do call :rodar "%%F" || goto erro
 
 echo.
-echo --- rodando sql\02_dados.sql ---
-"%PSQL%" -d industrial -v ON_ERROR_STOP=1 -q -f "sql\02_dados.sql"
-if errorlevel 1 goto erro
+echo --- conferencia ---
+"%PSQL%" -d industrial -c "select (select count(*) from leitura) as leituras, (select count(*) from alerta) as alertas, (select count(*) from equipamento) as equipamentos"
 
 echo.
 echo ==========================================
 echo  PRONTO. Banco industrial criado.
-echo  Deve aparecer: leitura = 2424, alerta = 12
+echo  Deve aparecer: leituras = 2424, alertas = 12, equipamentos = 9
 echo ==========================================
 pause
 exit /b 0
+
+:rodar
+echo.
+echo --- rodando %~1 ---
+rem a 06 (consultas) mostra muito resultado, entao so roda sem mostrar
+if /i "%~nx1"=="06_consultas.sql" (
+    "%PSQL%" -d industrial -v ON_ERROR_STOP=1 -q -f "%~1" >nul
+) else (
+    "%PSQL%" -d industrial -v ON_ERROR_STOP=1 -q -f "%~1"
+)
+exit /b %errorlevel%
 
 :sem_psql
 echo Nao achei o psql.exe em C:\Program Files\PostgreSQL\
