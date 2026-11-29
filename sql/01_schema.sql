@@ -171,7 +171,7 @@ create index idx_manutencao_equipamento on manutencao (id_equipamento);
 create index idx_manutencao_tecnico on manutencao (id_tecnico);
 
 -- indice parcial: so os alertas abertos, que sao os mais consultados
-create index idx_alerta_abertos on alerta (data_hora) where status = 'aberto';
+create index idx_alerta_abertos on alerta (data_hora) where status = 'alerta';
 create index idx_equipamento_status on equipamento (status);
 
 
