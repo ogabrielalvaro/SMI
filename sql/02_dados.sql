@@ -1,3 +1,5 @@
+
+=======
 -- SMI - dados de exemplo (parte 1)
 --
 -- rodar depois do 01_schema.sql e ANTES do 03_funcoes.sql:
@@ -202,3 +204,4 @@ union all select 'alerta', count(*) from alerta
 union all select 'tecnico', count(*) from tecnico
 union all select 'tipo_manutencao', count(*) from tipo_manutencao
 union all select 'manutencao', count(*) from manutencao;
+
