@@ -1,3 +1,7 @@
--- Views (mínimo 2)
--- Parte 2
--- Ordem de execução: arquivos sql/0*.sql em sequência
+--views
+--sql/05_views.sql
+----------------------------------------
+-- view 1 -> sobre ...
+--- codigo da 1
+--view 2 -> sobre ...
+--codigo da 2 aqui
