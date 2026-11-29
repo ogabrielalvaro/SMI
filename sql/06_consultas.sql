@@ -38,9 +38,40 @@ order by alertas_graves desc, e.tag;
 
 
 --Consulta 4: equipamentos de cada planta e linha, com o status.
+SELECT planta.nome AS planta, linha_producao.nome AS linha,
+equipamento.tag AS equipamento, equipamento.status, equipamento.nome
+FROM equipamento
+    INNER JOIN linha_producao ON
+    equipamento.id_linha = linha_producao.id_linha
+        INNER JOIN planta ON
+        linha_producao.id_planta = planta.id_planta
+    ORDER BY equipamento;
 --Consulta 5: sensores com equipamento, tipo, unidade e limites.
+SELECT sensores.tag AS sensor, equipamento.tag AS equipamento, tipo_sensor.nome AS tipo,
+unidade_medida.sigla AS unidade, sensor.limite_inferior AS li, sensor.limite_superior AS ls
+FROM sensor
+    INNER JOIN equipamento ON
+    sensor.id_equipamento = equipamento.id_equipamento
+        INNER JOIN tipo_sensor ON 
+         sensor.id_tipo_sensor = tipo_sensor.id_tipo_sensor
+            INNER JOIN unidade_medida ON
+            sensor.id_unidade = unidade_medida.id_unidade
+ORDER BY sensor, equipamento;
+
 --Consulta 6: quantos alertas tem de cada severidade e quantos ainda estão abertos.
+SELECT (SELECT
+COUNT (*) AS alerta_aberto WHERE status = 'alerta'), COUNT (*) AS total_linhas
+FROM alerta
+GROUP BY severidade ORDER BY total_linhas;
+
 --Consulta 7: equipamentos com mais alertas.
+SELECT equipamento.tag AS equipamento, COUNT(*) AS quant
+FROM alerta 
+INNER JOIN leitura ON
+alerta.id_leitura = leitura.id_leitura
+    INNER JOIN equipamento ON 
+    leitura.id_equipamento =  equipamento.id_equipamento
+GROUP BY equipamento ORDER BY quant DESC;
 --Consulta 8: manutenções por técnico, com a duração média das concluídas.
 
 
